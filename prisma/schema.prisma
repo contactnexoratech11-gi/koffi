@@ -1,0 +1,455 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  SUPER_ADMIN
+  MANAGEMENT
+  COMMUNICATION
+  EDITOR
+}
+
+enum PublishStatus {
+  DRAFT
+  PUBLISHED
+}
+
+enum EventStatus {
+  DRAFT
+  PUBLISHED
+  CANCELLED
+  ARCHIVED
+}
+
+enum BookingStatus {
+  NEW
+  REVIEWING
+  NEGOTIATING
+  CONFIRMED
+  REJECTED
+  ARCHIVED
+}
+
+enum ReleaseType {
+  SOLO
+  GROUP
+  COLLABORATION
+  SINGLE
+  COMPILATION
+}
+
+enum MediaKind {
+  IMAGE
+  DOCUMENT
+}
+
+enum GalleryKind {
+  IMAGE
+  VIDEO
+}
+
+enum TimelineKind {
+  MILESTONE
+  COLLABORATION
+  AWARD
+}
+
+enum PressKind {
+  RELEASE
+  KIT
+  PHOTO
+}
+
+enum TicketAvailability {
+  AVAILABLE
+  LIMITED
+  SOLD_OUT
+  NOT_ON_SALE
+}
+
+enum ContactTopic {
+  GENERAL
+  INTERVIEW
+  PARTNERSHIP
+}
+
+enum SubscriberStatus {
+  PENDING
+  ACTIVE
+  UNSUBSCRIBED
+}
+
+enum NewsletterStatus {
+  DRAFT
+  SENDING
+  SENT
+}
+
+enum EmailStatus {
+  SENT
+  FAILED
+  NOT_CONFIGURED
+}
+
+// ---------------------------------------------------------------- Accès
+
+model User {
+  id                 String        @id @default(cuid())
+  email              String        @unique
+  name               String
+  passwordHash       String
+  role               Role
+  /// Modules ouverts à un éditeur (ignoré pour les autres rôles).
+  modules            String[]
+  active             Boolean       @default(true)
+  mustChangePassword Boolean       @default(true)
+  lastLoginAt        DateTime?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  sessions           Session[]
+  auditLogs          AuditLog[]
+  bookingNotes       BookingNote[]
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model RateLimit {
+  key     String   @id
+  count   Int      @default(0)
+  resetAt DateTime
+
+  @@index([resetAt])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  actor     String
+  action    String
+  entity    String
+  entityId  String?
+  summary   String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+// ---------------------------------------------------------------- Médias et contenus
+
+model Media {
+  id           String        @id @default(cuid())
+  key          String        @unique
+  kind         MediaKind
+  mime         String
+  size         Int
+  width        Int?
+  height       Int?
+  originalName String
+  altFr        String        @default("")
+  altEn        String        @default("")
+  credit       String        @default("")
+  /// Page d'origine et licence, liée au crédit affiché.
+  sourceUrl    String        @default("")
+  createdAt    DateTime      @default(now())
+  releases     Release[]
+  articles     Article[]
+  events       Event[]
+  galleryItems GalleryItem[]
+  partners     Partner[]
+  pressItems   PressItem[]
+  timeline     TimelineEntry[]
+}
+
+model SiteContent {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+model TimelineEntry {
+  id        String        @id @default(cuid())
+  kind      TimelineKind  @default(MILESTONE)
+  year      Int
+  titleFr   String
+  titleEn   String        @default("")
+  textFr    String        @default("")
+  textEn    String        @default("")
+  imageId   String?
+  image     Media?        @relation(fields: [imageId], references: [id], onDelete: SetNull)
+  status    PublishStatus @default(DRAFT)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  @@index([status, year])
+}
+
+model Release {
+  id            String        @id @default(cuid())
+  slug          String        @unique
+  title         String
+  type          ReleaseType
+  year          Int
+  credit        String        @default("")
+  label         String        @default("")
+  descriptionFr String        @default("")
+  descriptionEn String        @default("")
+  coverId       String?
+  cover         Media?        @relation(fields: [coverId], references: [id], onDelete: SetNull)
+  tracks        Json          @default("[]")
+  links         Json          @default("[]")
+  featured      Boolean       @default(false)
+  status        PublishStatus @default(DRAFT)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([status, year])
+}
+
+model ArticleCategory {
+  id       String    @id @default(cuid())
+  slug     String    @unique
+  nameFr   String
+  nameEn   String    @default("")
+  articles Article[]
+}
+
+model Article {
+  id          String           @id @default(cuid())
+  slug        String           @unique
+  titleFr     String
+  titleEn     String           @default("")
+  summaryFr   String
+  summaryEn   String           @default("")
+  bodyFr      String
+  bodyEn      String           @default("")
+  videoUrl    String           @default("")
+  categoryId  String?
+  category    ArticleCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  imageId     String?
+  image       Media?           @relation(fields: [imageId], references: [id], onDelete: SetNull)
+  publishedAt DateTime         @default(now())
+  status      PublishStatus    @default(DRAFT)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@index([status, publishedAt])
+}
+
+model Event {
+  id            String       @id @default(cuid())
+  slug          String       @unique
+  titleFr       String
+  titleEn       String       @default("")
+  /// Date et heure locales du lieu : jamais converties d'un fuseau à l'autre.
+  date          DateTime     @db.Date
+  time          String       @default("")
+  city          String
+  country       String
+  venue         String       @default("")
+  organizer     String       @default("")
+  descriptionFr String       @default("")
+  descriptionEn String       @default("")
+  ticketUrl     String       @default("")
+  posterId      String?
+  poster        Media?       @relation(fields: [posterId], references: [id], onDelete: SetNull)
+  tiers         TicketTier[]
+  status        EventStatus  @default(DRAFT)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([status, date])
+}
+
+/// Relationnel (et non JSON) : une future commande ou un billet pourra y être rattaché.
+model TicketTier {
+  id           String             @id @default(cuid())
+  eventId      String
+  event        Event              @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name         String
+  price        Decimal?           @db.Decimal(12, 2)
+  currency     String             @default("USD")
+  availability TicketAvailability @default(AVAILABLE)
+  url          String             @default("")
+  position     Int                @default(0)
+
+  @@index([eventId])
+}
+
+model GalleryCategory {
+  id       String        @id @default(cuid())
+  slug     String        @unique
+  nameFr   String
+  nameEn   String        @default("")
+  position Int           @default(0)
+  items    GalleryItem[]
+}
+
+model GalleryItem {
+  id         String           @id @default(cuid())
+  kind       GalleryKind      @default(IMAGE)
+  titleFr    String
+  titleEn    String           @default("")
+  videoUrl   String           @default("")
+  imageId    String?
+  image      Media?           @relation(fields: [imageId], references: [id], onDelete: SetNull)
+  categoryId String?
+  category   GalleryCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  position   Int              @default(0)
+  status     PublishStatus    @default(DRAFT)
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  @@index([status, position])
+}
+
+model Partner {
+  id            String        @id @default(cuid())
+  name          String
+  descriptionFr String        @default("")
+  descriptionEn String        @default("")
+  url           String        @default("")
+  logoId        String?
+  logo          Media?        @relation(fields: [logoId], references: [id], onDelete: SetNull)
+  position      Int           @default(0)
+  status        PublishStatus @default(DRAFT)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+}
+
+model PressItem {
+  id           String        @id @default(cuid())
+  kind         PressKind
+  titleFr      String
+  titleEn      String        @default("")
+  textFr       String        @default("")
+  textEn       String        @default("")
+  fileId       String?
+  file         Media?        @relation(fields: [fileId], references: [id], onDelete: SetNull)
+  externalUrl  String        @default("")
+  /// Confirmation explicite que les droits permettent le téléchargement.
+  downloadable Boolean       @default(false)
+  publishedAt  DateTime      @default(now())
+  status       PublishStatus @default(DRAFT)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+}
+
+// ---------------------------------------------------------------- Demandes
+
+model BookingRequest {
+  id           String        @id @default(cuid())
+  reference    String        @unique
+  fullName     String
+  organization String        @default("")
+  email        String
+  phone        String
+  whatsapp     String        @default("")
+  country      String
+  city         String
+  serviceType  String
+  eventDate    DateTime      @db.Date
+  venue        String        @default("")
+  budget       String
+  description  String
+  locale       String        @default("fr")
+  status       BookingStatus @default(NEW)
+  notes        BookingNote[]
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@index([status, createdAt])
+  @@index([eventDate])
+}
+
+model BookingNote {
+  id        String         @id @default(cuid())
+  bookingId String
+  booking   BookingRequest @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  authorId  String?
+  author    User?          @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  text      String
+  createdAt DateTime       @default(now())
+
+  @@index([bookingId])
+}
+
+model ContactMessage {
+  id           String       @id @default(cuid())
+  topic        ContactTopic
+  name         String
+  organization String       @default("")
+  email        String
+  message      String
+  handled      Boolean      @default(false)
+  createdAt    DateTime     @default(now())
+
+  @@index([handled, createdAt])
+}
+
+// ---------------------------------------------------------------- Newsletter et e-mails
+
+model Subscriber {
+  id             String               @id @default(cuid())
+  email          String               @unique
+  locale         String               @default("fr")
+  status         SubscriberStatus     @default(PENDING)
+  token          String               @unique
+  consentText    String
+  consentAt      DateTime             @default(now())
+  confirmedAt    DateTime?
+  unsubscribedAt DateTime?
+  deliveries     NewsletterDelivery[]
+}
+
+model Newsletter {
+  id         String               @id @default(cuid())
+  subjectFr  String
+  subjectEn  String               @default("")
+  bodyFr     String
+  bodyEn     String               @default("")
+  status     NewsletterStatus     @default(DRAFT)
+  sentAt     DateTime?
+  createdAt  DateTime             @default(now())
+  updatedAt  DateTime             @updatedAt
+  deliveries NewsletterDelivery[]
+}
+
+/// Une ligne par destinataire : un envoi interrompu reprend sans doublon.
+model NewsletterDelivery {
+  id           String      @id @default(cuid())
+  newsletterId String
+  newsletter   Newsletter  @relation(fields: [newsletterId], references: [id], onDelete: Cascade)
+  subscriberId String
+  subscriber   Subscriber  @relation(fields: [subscriberId], references: [id], onDelete: Cascade)
+  status       EmailStatus
+  createdAt    DateTime    @default(now())
+
+  @@unique([newsletterId, subscriberId])
+}
+
+model EmailLog {
+  id        String      @id @default(cuid())
+  to        String
+  subject   String
+  status    EmailStatus
+  error     String      @default("")
+  createdAt DateTime    @default(now())
+
+  @@index([createdAt])
+}
